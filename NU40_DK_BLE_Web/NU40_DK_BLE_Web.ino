@@ -65,6 +65,7 @@ const char* DEVICE_NAME =
   : "PIXEL_FRIEND_02";
 
 const int RSSI_THRESHOLD = -50;
+const int FRIEND_SIGNAL_RSSI_THRESHOLD = -65;
 
 const uint32_t DETECT_TIMEOUT = 4000;
 const uint32_t PEER_SCREEN_HOLD_MS = 30000;
@@ -97,6 +98,7 @@ uint8_t lastSentPeerAvatar = 255;
 // 4. 상대방 정보
 // ========================================
 volatile uint32_t lastFriendSeen = 0;
+volatile uint32_t lastInteractionSeen = 0;
 volatile bool seenFriend = false;
 
 volatile uint8_t peerId = 0;
@@ -552,6 +554,20 @@ void beginFriendshipAccepted(uint32_t now) {
   forcePeerProfileSend = true;
   lastSentPeerAvatar = 255;
   sendOrQueueFriendEvent();
+  const bool peerIntroReady = peerIntroTotal > 0 &&
+    peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
+  if (webConnections > 0 && peerId == peerAboutId && peerIntroReady &&
+      peerId >= 1 && peerId <= 2 && peerAvatar <= 4) {
+    const char* peerNick = peerNickname[0] ? peerNickname : "친구";
+    sendPeerProfileInSmallPackets(peerId, peerAvatar, peerNick, peerIntro);
+    peerProfileChanged = false;
+    forcePeerProfileSend = false;
+    lastSentPeerAvatar = peerAvatar;
+    strncpy(lastSentPeerNickname, peerNick, sizeof(lastSentPeerNickname) - 1);
+    lastSentPeerNickname[sizeof(lastSentPeerNickname) - 1] = '\0';
+    strncpy(lastSentPeerIntro, peerIntro, sizeof(lastSentPeerIntro) - 1);
+    lastSentPeerIntro[sizeof(lastSentPeerIntro) - 1] = '\0';
+  }
 }
 
 // ========================================
@@ -800,7 +816,7 @@ void scan_callback(
   if (len >= 5 && data[0] == 0xFF && data[1] == 0xFF &&
       data[2] == 0xF0 && data[3] >= 1 && data[3] <= 2 &&
       data[3] != MY_BOARD_ID && data[4] <= 10 &&
-      len >= 5 + data[4] * 2 && report->rssi >= RSSI_THRESHOLD) {
+      len >= 5 + data[4] * 2 && report->rssi >= FRIEND_SIGNAL_RSSI_THRESHOLD) {
     char nextNickname[31] = {0};
     size_t out = 0;
     for (uint8_t i = 0; i < data[4] && out < sizeof(nextNickname) - 1; ++i) {
@@ -826,7 +842,7 @@ void scan_callback(
       data[2] == 0xF2 && data[3] >= 1 && data[3] <= 2 &&
       data[3] != MY_BOARD_ID && data[5] >= 1 && data[5] <= 7 &&
       data[4] < data[5] && data[6] <= 18 && len >= 7 + data[6] &&
-      report->rssi >= RSSI_THRESHOLD) {
+      report->rssi >= FRIEND_SIGNAL_RSSI_THRESHOLD) {
     const uint8_t id = data[3], part = data[4], total = data[5];
     if (peerAboutId != id) {
       peerAboutId = id;
@@ -855,10 +871,14 @@ void scan_callback(
       data[2] >= 1 &&
       data[2] <= 2 &&
       data[2] != MY_BOARD_ID &&
-      report->rssi >= RSSI_THRESHOLD) {
+      report->rssi >= FRIEND_SIGNAL_RSSI_THRESHOLD) {
 
-    lastFriendSeen = millis();
-    seenFriend = true;
+    const uint32_t seenAt = millis();
+    lastInteractionSeen = seenAt;
+    if (report->rssi >= RSSI_THRESHOLD) {
+      lastFriendSeen = seenAt;
+      seenFriend = true;
+    }
 
     peerId = data[2];
     peerAvatar = data[3];
@@ -912,12 +932,10 @@ void handleCommand(const char* line) {
     refreshAdvert();
     showMyDisplay();
     displayedState = 0;
-    bleuart.println("RESET OK");
     Serial.println("PROFILE RESET");
 
   } else if (strcmp(line, "HELLO") == 0) {
 
-    bleuart.println("NU40-DK READY");
     flushPendingFriendEvents();
     Serial.println("Web Bluetooth ready");
 
@@ -925,7 +943,6 @@ void handleCommand(const char* line) {
     strncpy(currentIntro, line + 6, sizeof(currentIntro) - 1);
     currentIntro[sizeof(currentIntro) - 1] = '\0';
     refreshAdvert();
-    bleuart.println("ABOUT OK");
 
   } else if (
     strncmp(line, "DISPLAY:", 8) == 0
@@ -990,11 +1007,11 @@ void handleCommand(const char* line) {
         }
       }
 
-      bleuart.println("DISPLAY OK");
+      Serial.println("DISPLAY OK");
 
     } else {
 
-      bleuart.println("DISPLAY ERROR");
+      Serial.println("DISPLAY ERROR");
     }
   }
 }
@@ -1055,8 +1072,10 @@ void setup() {
     scan_callback
   );
 
+  // Keep the scan window open continuously so short advertising restarts
+  // cannot make a friend request disappear between scan windows.
   Bluefruit.Scanner.setInterval(
-    160, 80
+    80, 80
   );
 
   // 제조사 데이터가 기본 광고에 존재
@@ -1091,6 +1110,8 @@ void loop() {
   const bool nearby =
     seenFriend &&
     (now - lastFriendSeen < DETECT_TIMEOUT);
+  const bool interactionNearby =
+    (now - lastInteractionSeen < DETECT_TIMEOUT);
   const bool cooldownActive =
     detectionIgnoreUntil != 0 &&
     (int32_t)(now - detectionIgnoreUntil) < 0;
@@ -1186,14 +1207,14 @@ void loop() {
     const uint8_t clicks = clickCount;
     clickCount = 0;
 
-    if (clicks == 2 && nearby) {
+    if (clicks == 2 && (nearby || (incomingFriendRequest && interactionNearby))) {
       const bool acceptedInTime = incomingFriendRequest &&
         (int32_t)(incomingDecisionDeadline - lastButtonRelease) >= 0;
       if (acceptedInTime) {
         publishSignal(3, peerId, true);
         beginFriendshipAccepted(now);
         Serial.println("FRIEND REQUEST ACCEPTED");
-      } else if (!outgoingFriendRequest) {
+      } else if (nearby && !outgoingFriendRequest) {
         publishSignal(2, peerId);
         outgoingFriendRequest = true;
         outgoingRequestUntil = now + FRIEND_NOTICE_MS;
@@ -1228,7 +1249,7 @@ void loop() {
   peerLikeWasActive = peerLikeActive;
 
   const bool peerFriendRequestActive =
-    nearby && peerTarget == MY_BOARD_ID && peerSignal == 2;
+    interactionNearby && peerTarget == MY_BOARD_ID && peerSignal == 2;
   if (peerFriendRequestActive && !peerFriendRequestWasActive) {
     incomingFriendRequest = true;
     incomingDecisionDeadline = now + FRIEND_REQUEST_TIMEOUT_MS;
@@ -1242,7 +1263,7 @@ void loop() {
   peerFriendRequestWasActive = peerFriendRequestActive;
 
   const bool peerFriendResponseActive =
-    nearby && peerTarget == MY_BOARD_ID && peerSignal == 3;
+    interactionNearby && peerTarget == MY_BOARD_ID && peerSignal == 3;
   if (peerFriendResponseActive && !peerFriendResponseWasActive) {
     if (peerSignalAccepted) {
       beginFriendshipAccepted(now);
@@ -1268,7 +1289,7 @@ void loop() {
     acceptedFriendScreenUntil = 0;
     peerDisplayUntil = 0;
     displayedState = -1;
-    if (nearby) {
+    if (interactionNearby) {
       publishSignal(3, peerId, false);
       Serial.println("FRIEND REQUEST TIMED OUT: REJECTED");
     }
