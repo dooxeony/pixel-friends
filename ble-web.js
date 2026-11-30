@@ -16,6 +16,24 @@ function cleanMeetingNickname(value) {
     .trim();
 }
 
+function cleanFriendText(value, maxLength) {
+  // A P:... marker means another BLE profile frame leaked into this field.
+  const text = String(value || '').split(/P:\d+:\d+:\d+:\d+:/, 1)[0].split('|', 1)[0];
+  return Array.from(text.trim()).slice(0, maxLength).join('');
+}
+
+// Repair friend records already saved with an interleaved BLE frame.
+try {
+  const friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]');
+  let changed = false;
+  for (const friend of friends) {
+    const nick = cleanFriendText(friend.nick, 10) || '친구';
+    const intro = cleanFriendText(friend.intro, 30);
+    if (friend.nick !== nick || friend.intro !== intro) { friend.nick = nick; friend.intro = intro; changed = true; }
+  }
+  if (changed) localStorage.setItem('littleMeetFriends', JSON.stringify(friends));
+} catch {}
+
 function saveMeetingLine(line) {
   const match = /^MEET:(\d+):(\d+):(.*)$/.exec(line);
   if (!match) return false;
@@ -49,7 +67,7 @@ function saveFriendLine(line) {
   const peerId = Number(match[1]);
   const avatar = Number(match[2]);
   const nick = (match[3] || '친구').trim();
-  const intro = Array.from(match[4] || '').slice(0, 30).join('');
+  const intro = cleanFriendText(match[4], 30);
   if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4) return false;
   let friends = [];
   try { friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]'); } catch {}
@@ -76,7 +94,7 @@ function applyCompletedFriendProfile(peerId, assembly) {
     introText = introText.replace(/P:\d+:\d+:\d+:\d+:/g, '').split('|', 1)[0];
   }
   const nickname = Array.from(nicknameText.replace(/[^가-힣a-zA-Z0-9]/g, '')).slice(0, 10).join('');
-  const intro = Array.from(introText).slice(0, 30).join('');
+  const intro = cleanFriendText(introText, 30);
   let friends = [];
   try { friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]'); } catch {}
   const friend = friends.find(item => Number(item.peerId) === peerId);
@@ -119,7 +137,7 @@ function saveFriendProfileLine(line) {
   const peerId = Number(match[1]);
   const avatar = Number(match[2]);
   const nick = match[3].trim();
-  const intro = Array.from(match[4] || '').slice(0, 30).join('');
+  const intro = cleanFriendText(match[4], 30);
   if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4) return false;
   let friends = [];
   try { friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]'); } catch {}
