@@ -29,7 +29,7 @@
   #define LED_R 14   // P0.14
   #define LED_G 15   // P0.15
   #define LED_B 16   // P0.16
-  #define BUTTON_PIN 25 // P0.25
+  #define BUTTON_PIN 24 // P0.24 — 보드 1의 기존 정상 동작 핀
 
 #else
 
@@ -158,10 +158,21 @@ int displayedState = -1;
 // ========================================
 // 7. 버튼 상태
 // ========================================
-bool buttonWasDown = false;
-uint32_t lastButtonEdge = 0;
-uint32_t lastButtonRelease = 0;
-uint8_t clickCount = 0;
+volatile uint32_t lastButtonEdgeMicros = 0;
+volatile uint32_t lastButtonRelease = 0;
+volatile uint8_t clickCount = 0;
+
+void buttonEdgeISR() {
+  const uint32_t edgeAt = micros();
+  if ((uint32_t)(edgeAt - lastButtonEdgeMicros) < 30000UL) return;
+  lastButtonEdgeMicros = edgeAt;
+
+  // INPUT_PULLUP: the button is released when the pin reads HIGH.
+  if (digitalRead(BUTTON_PIN) == HIGH && clickCount < 3) {
+    clickCount++;
+    lastButtonRelease = millis();
+  }
+}
 
 // ========================================
 // 8. LED 상태
@@ -1047,6 +1058,8 @@ void setup() {
 #endif
 
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+  lastButtonEdgeMicros = micros();
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), buttonEdgeISR, CHANGE);
 
   ledOff();
 
@@ -1203,31 +1216,22 @@ void loop() {
   // ------------------------------------
   // 3. 버튼 입력
   // ------------------------------------
-  bool buttonDown =
-    digitalRead(BUTTON_PIN) == LOW;
-
-  if (buttonDown != buttonWasDown &&
-      now - lastButtonEdge >= 35) {
-
-    lastButtonEdge = now;
-    buttonWasDown = buttonDown;
-
-    if (!buttonDown) {
-
-      clickCount++;
-      lastButtonRelease = now;
-    }
-  }
-
-  if (clickCount > 0 &&
-      now - lastButtonRelease > 450) {
-
-    const uint8_t clicks = clickCount;
+  uint8_t clicks = 0;
+  uint32_t clickReleasedAt = 0;
+  const uint32_t buttonCheckAt = millis();
+  noInterrupts();
+  if (clickCount > 0 && (int32_t)(buttonCheckAt - lastButtonRelease) > 450) {
+    clicks = clickCount;
+    clickReleasedAt = lastButtonRelease;
     clickCount = 0;
+  }
+  interrupts();
+
+  if (clicks > 0) {
 
     if (clicks == 2 && (nearby || (incomingFriendRequest && interactionNearby))) {
       const bool acceptedInTime = incomingFriendRequest &&
-        (int32_t)(incomingDecisionDeadline - lastButtonRelease) >= 0;
+        (int32_t)(incomingDecisionDeadline - clickReleasedAt) >= 0;
       if (acceptedInTime) {
         publishSignal(3, peerId, true);
         beginFriendshipAccepted(now);
@@ -1300,7 +1304,7 @@ void loop() {
 
   if (incomingFriendRequest &&
       (int32_t)(now - incomingDecisionDeadline) >= 0 &&
-      !(clickCount > 0 && now - lastButtonRelease <= 450UL)) {
+      !(clickCount > 0 && (int32_t)(buttonCheckAt - lastButtonRelease) <= 450)) {
     incomingFriendRequest = false;
     friendNoticeType = 0;
     friendNoticeUntil = 0;
