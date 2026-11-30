@@ -10,19 +10,37 @@ let uartReceiveBuffer = '';
 const meetingDecoder = new TextDecoder();
 const peerProfileParts = new Map();
 
+function cleanMeetingNickname(value) {
+  return String(value || '')
+    .replace(/(?:ABOUT OK|DISPLAY OK|RESET OK|NU40-DK READY)+$/g, '')
+    .trim();
+}
+
 function saveMeetingLine(line) {
   const match = /^MEET:(\d+):(\d+):(.+)$/.exec(line);
   if (!match) return false;
   const peerId = Number(match[1]);
   const avatar = Number(match[2]);
-  const nick = match[3].trim();
-  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4 || !nick) return false;
+  const nick = cleanMeetingNickname(match[3]);
+  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4 ||
+      !/^[가-힣a-zA-Z0-9]{2,10}$/.test(nick)) return false;
   let meetings = [];
   try { meetings = JSON.parse(localStorage.getItem('littleMeetMeetings') || '[]'); } catch {}
   meetings.unshift({ peerId, avatar, nick, metAt: new Date().toISOString() });
   try { localStorage.setItem('littleMeetMeetings', JSON.stringify(meetings.slice(0, 100))); } catch {}
   return true;
 }
+
+// Clean records saved by older firmware that mixed command acknowledgements into nicknames.
+try {
+  const meetings = JSON.parse(localStorage.getItem('littleMeetMeetings') || '[]');
+  let changed = false;
+  for (const meeting of meetings) {
+    const nick = cleanMeetingNickname(meeting.nick);
+    if (nick !== meeting.nick) { meeting.nick = nick; changed = true; }
+  }
+  if (changed) localStorage.setItem('littleMeetMeetings', JSON.stringify(meetings));
+} catch {}
 
 
 function saveFriendLine(line) {
