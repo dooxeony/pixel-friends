@@ -868,15 +868,28 @@ void scan_callback(
     }
     const size_t offset = (size_t)part * 18;
     if (offset + data[6] < sizeof(peerIntro)) {
-      if (peerIntroTotal != total || part == 0) {
+      // Repeated part 0 is normal in BLE advertisements. Resetting on
+      // every copy prevented multi-packet Korean introductions completing.
+      if (peerIntroTotal != total) {
         peerIntroTotal = total;
         peerIntroPartMask = 0;
-        peerIntro[0] = '\0';
+        memset(peerIntro, 0, sizeof(peerIntro));
       }
-      memcpy(peerIntro + offset, data + 7, data[6]);
-      peerIntro[offset + data[6]] = '\0';
-      peerIntroPartMask |= (uint8_t)(1U << part);
-      if (peerIntroPartMask == (uint8_t)((1U << total) - 1U)) peerProfileChanged = true;
+      // Allow duplicate fragments without emitting the same profile again.
+      const uint8_t fullMask = (uint8_t)((1U << total) - 1U);
+      const bool wasComplete = peerIntroPartMask == fullMask;
+      const bool fragmentChanged =
+        (peerIntroPartMask & (1U << part)) == 0 ||
+        memcmp(peerIntro + offset, data + 7, data[6]) != 0;
+      if (fragmentChanged) {
+        memcpy(peerIntro + offset, data + 7, data[6]);
+        // Only the final part terminates the full UTF-8 introduction.
+        if (part == total - 1) peerIntro[offset + data[6]] = '\0';
+        peerIntroPartMask |= (uint8_t)(1U << part);
+      }
+      if (peerIntroPartMask == fullMask && (!wasComplete || fragmentChanged)) {
+        peerProfileChanged = true;
+      }
     }
   }
 
@@ -1197,7 +1210,7 @@ void loop() {
 
   const bool peerIntroReady = peerAboutId == peerId && peerIntroTotal > 0 &&
     peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
-  if ((forcePeerProfileSend || (peerProfileChanged && peerIntroReady)) && webReady &&
+  if (peerIntroReady && (forcePeerProfileSend || peerProfileChanged) && webReady &&
       peerId >= 1 && peerId <= 2 && peerAvatar <= 4 && peerNickname[0]) {
     peerProfileChanged = false;
     forcePeerProfileSend = false;

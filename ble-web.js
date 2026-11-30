@@ -88,12 +88,11 @@ function applyCompletedFriendProfile(peerId, assembly) {
   const packetHeader = /P:\d+:\d+:\d+:\d+:/;
   let nicknameText = profile.slice(0, separator);
   let introText = profile.slice(separator + 1);
-  if (packetHeader.test(profile)) {
-    const firstHeaderAt = profile.search(packetHeader);
-    if (firstHeaderAt < separator) nicknameText = profile.slice(0, firstHeaderAt);
-    introText = introText.replace(/P:\d+:\d+:\d+:\d+:/g, '').split('|', 1)[0];
-  }
-  const nickname = Array.from(nicknameText.replace(/[^가-힣a-zA-Z0-9]/g, '')).slice(0, 10).join('');
+  // Never save a profile containing an interleaved protocol header.
+  // Keep the existing valid friend profile and wait for a clean retransmit.
+  if (packetHeader.test(profile)) return false;
+  if (!/^[가-힣a-zA-Z0-9]{1,10}$/.test(nicknameText)) return false;
+  const nickname = nicknameText;
   const intro = cleanFriendText(introText, 30);
   let friends = [];
   try { friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]'); } catch {}
@@ -122,11 +121,13 @@ function saveChunkedFriendProfileLine(line) {
       !Number.isInteger(total) || total < 1 || total > 40 || part < 0 || part >= total) return false;
 
   let assembly = peerProfileParts.get(peerId);
-  if (!assembly || part === 0 || assembly.total !== total) {
+  // Duplicate part 0 is normal on retransmission; do not discard
+  // previously collected parts. This previously caused truncated profiles.
+  if (!assembly || assembly.total !== total || assembly.avatar !== avatar) {
     assembly = { avatar, total, chunks: Array(total).fill(null) };
     peerProfileParts.set(peerId, assembly);
   }
-  assembly.avatar = avatar;
+  if (assembly.chunks[part] === chunk) return false;
   assembly.chunks[part] = chunk;
   return applyCompletedFriendProfile(peerId, assembly);
 }
