@@ -26,10 +26,7 @@
   #define TFT_CS   46
   #define TFT_RST  47
 
-  #define LED_R 14
-  #define LED_G 15
-  #define LED_B 26
-  #define BUTTON_PIN 24
+  #define BUTTON_PIN PIN_BUTTON3
 
 #else
 
@@ -39,15 +36,14 @@
   #define TFT_CS   22
   #define TFT_RST  23
 
-  #define LED_R 11
-  #define LED_G 12
-
-  // 친구 보드의 LED_B 24는
-  // BUTTON_PIN 24와 충돌하므로 사용 안 함
-  #define LED_B 24
-  #define BUTTON_PIN 25
+  #define BUTTON_PIN PIN_BUTTON4
 
 #endif
+
+// 두 NU40-DK 모두 같은 내장 LED 핀을 사용합니다.
+#define LED_R PIN_LED2
+#define LED_G PIN_LED1
+#define LED_B PIN_LED3
 
 // ========================================
 // 2. 객체 및 BLE 설정
