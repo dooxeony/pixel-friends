@@ -17,13 +17,13 @@ function cleanMeetingNickname(value) {
 }
 
 function saveMeetingLine(line) {
-  const match = /^MEET:(\d+):(\d+):(.+)$/.exec(line);
+  const match = /^MEET:(\d+):(\d+):(.*)$/.exec(line);
   if (!match) return false;
   const peerId = Number(match[1]);
   const avatar = Number(match[2]);
-  const nick = cleanMeetingNickname(match[3]);
-  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4 ||
-      !/^[가-힣a-zA-Z0-9]{2,10}$/.test(nick)) return false;
+  let nick = cleanMeetingNickname(match[3]);
+  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4) return false;
+  if (!/^[가-힣a-zA-Z0-9]{2,10}$/.test(nick)) nick = '친구';
   let meetings = [];
   try { meetings = JSON.parse(localStorage.getItem('littleMeetMeetings') || '[]'); } catch {}
   meetings.unshift({ peerId, avatar, nick, metAt: new Date().toISOString() });

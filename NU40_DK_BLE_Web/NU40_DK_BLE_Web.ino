@@ -26,7 +26,10 @@
   #define TFT_CS   46
   #define TFT_RST  47
 
-  #define BUTTON_PIN PIN_BUTTON3
+  #define LED_R 14   // P0.14
+  #define LED_G 15   // P0.15
+  #define LED_B 16   // P0.16
+  #define BUTTON_PIN 25 // P0.25
 
 #else
 
@@ -36,14 +39,12 @@
   #define TFT_CS   22
   #define TFT_RST  23
 
-  #define BUTTON_PIN PIN_BUTTON4
+  #define LED_R 11   // P0.11
+  #define LED_G 12   // P0.12
+  #define LED_B 24   // P0.24
+  #define BUTTON_PIN 25 // P0.25
 
 #endif
-
-// 두 NU40-DK 모두 같은 내장 LED 핀을 사용합니다.
-#define LED_R PIN_LED2
-#define LED_G PIN_LED1
-#define LED_B PIN_LED3
 
 // ========================================
 // 2. 객체 및 BLE 설정
@@ -60,15 +61,16 @@ const char* DEVICE_NAME =
   ? "PIXEL_FRIEND_01"
   : "PIXEL_FRIEND_02";
 
-const int RSSI_THRESHOLD = -50;
+const int RSSI_THRESHOLD = -65;
 const int FRIEND_SIGNAL_RSSI_THRESHOLD = -65;
 
-const uint32_t DETECT_TIMEOUT = 4000;
+const uint32_t DETECT_TIMEOUT = 8000;
 const uint32_t PEER_SCREEN_HOLD_MS = 30000;
 const uint32_t DETECTION_COOLDOWN_MS = 10000;
 const uint32_t SIGNAL_TIME = 15000;
 
 volatile uint8_t webConnections = 0;
+volatile bool webReady = false;
 
 // ========================================
 // 3. 내 캐릭터 정보
@@ -428,12 +430,19 @@ void showPeerDisplay() {
   drawNickname(peerNickname[0] ? peerNickname : "FRIEND");
 }
 
+void sendOrQueueBoardEvent(const char* event);
+
 void sendOrQueueFriendEvent() {
   if (friendHandshakeLogged || peerId < 1 || peerId > 2 || peerAvatar > 4) return;
   friendHandshakeLogged = true;
   char event[24];
   snprintf(event, sizeof(event), "FRIEND:%u:%u", peerId, peerAvatar);
-  if (webConnections > 0) {
+  sendOrQueueBoardEvent(event);
+}
+
+void sendOrQueueBoardEvent(const char* event) {
+  if (!event || !event[0]) return;
+  if (webReady) {
     bleuart.println(event);
   } else if (pendingFriendCount < 4) {
     const uint8_t slot = (pendingFriendHead + pendingFriendCount) % 4;
@@ -446,6 +455,7 @@ void sendOrQueueFriendEvent() {
 void flushPendingFriendEvents() {
   while (pendingFriendCount > 0) {
     bleuart.println(pendingFriendEvents[pendingFriendHead]);
+    delay(25);
     pendingFriendEvents[pendingFriendHead][0] = '\0';
     pendingFriendHead = (pendingFriendHead + 1) % 4;
     pendingFriendCount--;
@@ -552,7 +562,7 @@ void beginFriendshipAccepted(uint32_t now) {
   sendOrQueueFriendEvent();
   const bool peerIntroReady = peerIntroTotal > 0 &&
     peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
-  if (webConnections > 0 && peerId == peerAboutId && peerIntroReady &&
+  if (webReady && peerId == peerAboutId && peerIntroReady &&
       peerId >= 1 && peerId <= 2 && peerAvatar <= 4) {
     const char* peerNick = peerNickname[0] ? peerNickname : "친구";
     sendPeerProfileInSmallPackets(peerId, peerAvatar, peerNick, peerIntro);
@@ -782,6 +792,7 @@ void disconnect_callback(
   }
 
   Serial.println("BLE DISCONNECTED");
+  if (webConnections == 0) webReady = false;
 
   // 연결이 끊어지면 다시 광고
   if (webConnections < 2 &&
@@ -932,6 +943,7 @@ void handleCommand(const char* line) {
 
   } else if (strcmp(line, "HELLO") == 0) {
 
+    webReady = true;
     flushPendingFriendEvents();
     Serial.println("Web Bluetooth ready");
 
@@ -1066,7 +1078,7 @@ void setup() {
   );
 
   Bluefruit.Advertising.setInterval(
-    160, 160
+    80, 80
   );
 
   refreshAdvert();
@@ -1079,7 +1091,7 @@ void setup() {
   // Keep the scan window open continuously so short advertising restarts
   // cannot make a friend request disappear between scan windows.
   Bluefruit.Scanner.setInterval(
-    80, 80
+    32, 32
   );
 
   // 제조사 데이터가 기본 광고에 존재
@@ -1141,7 +1153,7 @@ void loop() {
     char meeting[64];
     snprintf(meeting, sizeof(meeting), "MEET:%u:%u:%s", peerId,
              peerAvatar, peerNickname[0] ? peerNickname : "친구");
-    bleuart.println(meeting);
+    sendOrQueueBoardEvent(meeting);
     encounterLogged = true;
     Serial.println("MUTUAL SCREEN SHARE: MEETING RECORDED");
   }
@@ -1160,7 +1172,7 @@ void loop() {
 
   const bool peerIntroReady = peerIntroTotal > 0 &&
     peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
-  if ((peerProfileChanged || forcePeerProfileSend) && webConnections > 0 && peerId == peerAboutId &&
+  if ((peerProfileChanged || forcePeerProfileSend) && webReady && peerId == peerAboutId &&
       peerId >= 1 && peerId <= 2 && peerAvatar <= 4 && peerIntroReady) {
     peerProfileChanged = false;
     forcePeerProfileSend = false;
