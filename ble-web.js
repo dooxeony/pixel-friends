@@ -67,12 +67,21 @@ function applyCompletedFriendProfile(peerId, assembly) {
   const profile = assembly.chunks.join('');
   const separator = profile.indexOf('|');
   if (separator < 0) return false;
-  const nick = Array.from(profile.slice(0, separator)).slice(0, 10).join('');
-  const intro = Array.from(profile.slice(separator + 1)).slice(0, 30).join('');
+  const packetHeader = /P:\d+:\d+:\d+:\d+:/;
+  let nicknameText = profile.slice(0, separator);
+  let introText = profile.slice(separator + 1);
+  if (packetHeader.test(profile)) {
+    const firstHeaderAt = profile.search(packetHeader);
+    if (firstHeaderAt < separator) nicknameText = profile.slice(0, firstHeaderAt);
+    introText = introText.replace(/P:\d+:\d+:\d+:\d+:/g, '').split('|', 1)[0];
+  }
+  const nickname = Array.from(nicknameText.replace(/[^가-힣a-zA-Z0-9]/g, '')).slice(0, 10).join('');
+  const intro = Array.from(introText).slice(0, 30).join('');
   let friends = [];
   try { friends = JSON.parse(localStorage.getItem('littleMeetFriends') || '[]'); } catch {}
   const friend = friends.find(item => Number(item.peerId) === peerId);
   if (!friend) return false;
+  const nick = nickname || friend.nick || '친구';
   const changed = friend.nick !== nick || friend.avatar !== avatar || friend.intro !== intro;
   if (changed) {
     friend.nick = nick;
