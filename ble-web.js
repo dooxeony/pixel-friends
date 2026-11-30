@@ -57,26 +57,13 @@ function saveFriendLine(line) {
   if (existing) { if(match[3])existing.nick = nick; existing.avatar = avatar; if(match[4]!==undefined)existing.intro = intro; }
   else friends.unshift({ peerId, avatar, nick, intro, addedAt: new Date().toISOString() });
   try { localStorage.setItem('littleMeetFriends', JSON.stringify(friends.slice(0, 100))); } catch {}
+  applyCompletedFriendProfile(peerId, peerProfileParts.get(peerId));
   return true;
 }
 
-function saveChunkedFriendProfileLine(line) {
-  const match = /^P:(\d+):(\d+):(\d+):(\d+):(.*)$/.exec(line);
-  if (!match) return false;
-  const peerId = Number(match[1]), avatar = Number(match[2]);
-  const part = Number(match[3]), total = Number(match[4]), chunk = match[5];
-  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4 ||
-      !Number.isInteger(total) || total < 1 || total > 40 || part < 0 || part >= total) return false;
-
-  let assembly = peerProfileParts.get(peerId);
-  if (!assembly || part === 0 || assembly.total !== total) {
-    assembly = { avatar, total, chunks: Array(total).fill(null) };
-    peerProfileParts.set(peerId, assembly);
-  }
-  assembly.avatar = avatar;
-  assembly.chunks[part] = chunk;
-  if (assembly.chunks.some(item => item === null)) return false;
-
+function applyCompletedFriendProfile(peerId, assembly) {
+  if (!assembly || assembly.chunks.some(item => item === null)) return false;
+  const avatar = assembly.avatar;
   const profile = assembly.chunks.join('');
   const separator = profile.indexOf('|');
   if (separator < 0) return false;
@@ -97,6 +84,24 @@ function saveChunkedFriendProfileLine(line) {
     deviceLink.rx.writeValue(new TextEncoder().encode(`PROFILE_ACK:${peerId}\n`)).catch(() => {});
   }
   return changed;
+}
+
+function saveChunkedFriendProfileLine(line) {
+  const match = /^P:(\d+):(\d+):(\d+):(\d+):(.*)$/.exec(line);
+  if (!match) return false;
+  const peerId = Number(match[1]), avatar = Number(match[2]);
+  const part = Number(match[3]), total = Number(match[4]), chunk = match[5];
+  if (![1, 2].includes(peerId) || !Number.isInteger(avatar) || avatar < 0 || avatar > 4 ||
+      !Number.isInteger(total) || total < 1 || total > 40 || part < 0 || part >= total) return false;
+
+  let assembly = peerProfileParts.get(peerId);
+  if (!assembly || part === 0 || assembly.total !== total) {
+    assembly = { avatar, total, chunks: Array(total).fill(null) };
+    peerProfileParts.set(peerId, assembly);
+  }
+  assembly.avatar = avatar;
+  assembly.chunks[part] = chunk;
+  return applyCompletedFriendProfile(peerId, assembly);
 }
 
 function saveFriendProfileLine(line) {
@@ -303,7 +308,9 @@ async function connectNU40() {
         const line = uartReceiveBuffer.slice(0, newline).replace(/\r$/, '');
         uartReceiveBuffer = uartReceiveBuffer.slice(newline + 1);
         if (line.trim()) {
-          deviceLink.lastMessage = line;
+          if (!/^(?:P:|FRIEND_ACK:|PROFILE_ACK:)/.test(line)) {
+            deviceLink.lastMessage = line;
+          }
           meetingAdded = saveMeetingLine(line) || meetingAdded;
           const friendLineSaved = saveFriendLine(line);
           friendAdded = friendLineSaved || friendAdded;
