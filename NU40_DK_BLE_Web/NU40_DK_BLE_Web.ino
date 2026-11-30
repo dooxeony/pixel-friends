@@ -939,6 +939,14 @@ void handleCommand(const char* line) {
     flushPendingFriendEvents();
     Serial.println("Web Bluetooth ready");
 
+  } else if (strncmp(line, "GET_PROFILE:", 12) == 0) {
+    const int requestedPeerId = atoi(line + 12);
+    if (requestedPeerId >= 1 && requestedPeerId <= 2 &&
+        requestedPeerId == peerId && requestedPeerId == peerAboutId &&
+        peerAvatar <= 4) {
+      forcePeerProfileSend = true;
+    }
+
   } else if (strncmp(line, "ABOUT:", 6) == 0) {
     strncpy(currentIntro, line + 6, sizeof(currentIntro) - 1);
     currentIntro[sizeof(currentIntro) - 1] = '\0';
@@ -1154,8 +1162,10 @@ void loop() {
     sendOrQueueFriendEvent();
   }
 
+  const bool peerIntroReady = peerIntroTotal > 0 &&
+    peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
   if ((peerProfileChanged || forcePeerProfileSend) && webConnections > 0 && peerId == peerAboutId &&
-      peerId >= 1 && peerId <= 2 && peerAvatar <= 4) {
+      peerId >= 1 && peerId <= 2 && peerAvatar <= 4 && peerIntroReady) {
     peerProfileChanged = false;
     forcePeerProfileSend = false;
     const char* peerNick = peerNickname[0] ? peerNickname : "친구";
