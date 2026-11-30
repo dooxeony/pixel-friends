@@ -134,6 +134,14 @@ uint32_t outgoingRequestUntil = 0;
 uint32_t friendNoticeUntil = 0;
 uint32_t acceptedFriendScreenUntil = 0;
 bool friendHandshakeLogged = false;
+bool friendEventPendingAck = false;
+uint8_t friendEventPendingId = 0;
+uint32_t friendEventLastSent = 0;
+uint32_t friendEventExpiresAt = 0;
+bool peerProfilePendingAck = false;
+uint8_t peerProfilePendingId = 0;
+uint32_t peerProfileLastSent = 0;
+uint32_t peerProfileExpiresAt = 0;
 char pendingFriendEvents[4][192] = {{0}};
 uint8_t pendingFriendHead = 0;
 uint8_t pendingFriendCount = 0;
@@ -446,6 +454,10 @@ void sendOrQueueBoardEvent(const char* event);
 void sendOrQueueFriendEvent() {
   if (friendHandshakeLogged || peerId < 1 || peerId > 2 || peerAvatar > 4) return;
   friendHandshakeLogged = true;
+  friendEventPendingAck = true;
+  friendEventPendingId = peerId;
+  friendEventLastSent = millis();
+  friendEventExpiresAt = friendEventLastSent + 30000UL;
   char event[24];
   snprintf(event, sizeof(event), "FRIEND:%u:%u", peerId, peerAvatar);
   sendOrQueueBoardEvent(event);
@@ -571,20 +583,6 @@ void beginFriendshipAccepted(uint32_t now) {
   forcePeerProfileSend = true;
   lastSentPeerAvatar = 255;
   sendOrQueueFriendEvent();
-  const bool peerIntroReady = peerIntroTotal > 0 &&
-    peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
-  if (webReady && peerId == peerAboutId && peerIntroReady &&
-      peerId >= 1 && peerId <= 2 && peerAvatar <= 4) {
-    const char* peerNick = peerNickname[0] ? peerNickname : "친구";
-    sendPeerProfileInSmallPackets(peerId, peerAvatar, peerNick, peerIntro);
-    peerProfileChanged = false;
-    forcePeerProfileSend = false;
-    lastSentPeerAvatar = peerAvatar;
-    strncpy(lastSentPeerNickname, peerNick, sizeof(lastSentPeerNickname) - 1);
-    lastSentPeerNickname[sizeof(lastSentPeerNickname) - 1] = '\0';
-    strncpy(lastSentPeerIntro, peerIntro, sizeof(lastSentPeerIntro) - 1);
-    lastSentPeerIntro[sizeof(lastSentPeerIntro) - 1] = '\0';
-  }
 }
 
 // ========================================
@@ -938,6 +936,9 @@ void handleCommand(const char* line) {
     likeUntil = 0;
     incomingFriendRequest = false;
     outgoingFriendRequest = false;
+    friendHandshakeLogged = false;
+    friendEventPendingAck = false;
+    peerProfilePendingAck = false;
     friendNoticeType = 0;
     friendNoticeUntil = 0;
     acceptedFriendScreenUntil = 0;
@@ -957,6 +958,18 @@ void handleCommand(const char* line) {
     webReady = true;
     flushPendingFriendEvents();
     Serial.println("Web Bluetooth ready");
+
+  } else if (strncmp(line, "FRIEND_ACK:", 11) == 0) {
+    const int acknowledgedId = atoi(line + 11);
+    if (friendEventPendingAck && acknowledgedId == friendEventPendingId) {
+      friendEventPendingAck = false;
+    }
+
+  } else if (strncmp(line, "PROFILE_ACK:", 12) == 0) {
+    const int acknowledgedId = atoi(line + 12);
+    if (peerProfilePendingAck && acknowledgedId == peerProfilePendingId) {
+      peerProfilePendingAck = false;
+    }
 
   } else if (strncmp(line, "GET_PROFILE:", 12) == 0) {
     const int requestedPeerId = atoi(line + 12);
@@ -1162,10 +1175,9 @@ void loop() {
     encounterLogged = false;
   }
   if (nearby && displayingPeer && peerDisplaying && !encounterLogged &&
-      peerAvatar <= 4 && peerId >= 1 && peerId <= 2) {
+      peerAvatar <= 4 && peerId >= 1 && peerId <= 2 && peerNickname[0]) {
     char meeting[64];
-    snprintf(meeting, sizeof(meeting), "MEET:%u:%u:%s", peerId,
-             peerAvatar, peerNickname[0] ? peerNickname : "친구");
+    snprintf(meeting, sizeof(meeting), "MEET:%u:%u:%s", peerId, peerAvatar, peerNickname);
     sendOrQueueBoardEvent(meeting);
     encounterLogged = true;
     Serial.println("MUTUAL SCREEN SHARE: MEETING RECORDED");
@@ -1183,21 +1195,47 @@ void loop() {
     sendOrQueueFriendEvent();
   }
 
-  const bool peerIntroReady = peerIntroTotal > 0 &&
+  const bool peerIntroReady = peerAboutId == peerId && peerIntroTotal > 0 &&
     peerIntroPartMask == (uint8_t)((1U << peerIntroTotal) - 1U);
-  if ((peerProfileChanged || forcePeerProfileSend) && webReady && peerId == peerAboutId &&
-      peerId >= 1 && peerId <= 2 && peerAvatar <= 4 && peerIntroReady) {
+  if ((forcePeerProfileSend || (peerProfileChanged && peerIntroReady)) && webReady &&
+      peerId >= 1 && peerId <= 2 && peerAvatar <= 4 && peerNickname[0]) {
     peerProfileChanged = false;
     forcePeerProfileSend = false;
-    const char* peerNick = peerNickname[0] ? peerNickname : "친구";
+    const char* peerNick = peerNickname;
     // Repeat each complete profile so a web page that just connected or just
     // added this friend can recover even if it missed an earlier BLE packet.
-    sendPeerProfileInSmallPackets(peerId, peerAvatar, peerNick, peerIntro);
+    sendPeerProfileInSmallPackets(peerId, peerAvatar, peerNick,
+                                  peerIntroReady ? peerIntro : "");
     lastSentPeerAvatar = peerAvatar;
     strncpy(lastSentPeerNickname, peerNick, sizeof(lastSentPeerNickname) - 1);
     lastSentPeerNickname[sizeof(lastSentPeerNickname) - 1] = '\0';
-    strncpy(lastSentPeerIntro, peerIntro, sizeof(lastSentPeerIntro) - 1);
+    strncpy(lastSentPeerIntro, peerIntroReady ? peerIntro : "", sizeof(lastSentPeerIntro) - 1);
     lastSentPeerIntro[sizeof(lastSentPeerIntro) - 1] = '\0';
+    peerProfilePendingAck = true;
+    peerProfilePendingId = peerId;
+    peerProfileLastSent = now;
+    peerProfileExpiresAt = now + 30000UL;
+  }
+
+  if (friendEventPendingAck && webReady) {
+    if ((int32_t)(now - friendEventExpiresAt) >= 0) {
+      friendEventPendingAck = false;
+    } else if (now - friendEventLastSent >= 1000UL) {
+      char event[24];
+      snprintf(event, sizeof(event), "FRIEND:%u:%u", friendEventPendingId, peerAvatar);
+      bleuart.println(event);
+      friendEventLastSent = now;
+    }
+  }
+
+  if (peerProfilePendingAck && webReady) {
+    if ((int32_t)(now - peerProfileExpiresAt) >= 0) {
+      peerProfilePendingAck = false;
+    } else if (now - peerProfileLastSent >= 2500UL) {
+      sendPeerProfileInSmallPackets(peerProfilePendingId, lastSentPeerAvatar,
+                                    lastSentPeerNickname, lastSentPeerIntro);
+      peerProfileLastSent = now;
+    }
   }
 
   // ------------------------------------
