@@ -87,12 +87,16 @@ function saveChunkedFriendProfileLine(line) {
   const friend = friends.find(item => Number(item.peerId) === peerId);
   if (!friend) return false;
   const changed = friend.nick !== nick || friend.avatar !== avatar || friend.intro !== intro;
-  if (!changed) return false;
-  friend.nick = nick;
-  friend.avatar = avatar;
-  friend.intro = intro;
-  try { localStorage.setItem('littleMeetFriends', JSON.stringify(friends)); } catch {}
-  return true;
+  if (changed) {
+    friend.nick = nick;
+    friend.avatar = avatar;
+    friend.intro = intro;
+    try { localStorage.setItem('littleMeetFriends', JSON.stringify(friends)); } catch {}
+  }
+  if (deviceLink.rx) {
+    deviceLink.rx.writeValue(new TextEncoder().encode(`PROFILE_ACK:${peerId}\n`)).catch(() => {});
+  }
+  return changed;
 }
 
 function saveFriendProfileLine(line) {
@@ -301,7 +305,14 @@ async function connectNU40() {
         if (line.trim()) {
           deviceLink.lastMessage = line;
           meetingAdded = saveMeetingLine(line) || meetingAdded;
-          friendAdded = saveFriendLine(line) || friendAdded;
+          const friendLineSaved = saveFriendLine(line);
+          friendAdded = friendLineSaved || friendAdded;
+          if (friendLineSaved) {
+            const friendMatch = /^FRIEND:(\d+):/.exec(line);
+            if (friendMatch && deviceLink.rx) {
+              deviceLink.rx.writeValue(new TextEncoder().encode(`FRIEND_ACK:${friendMatch[1]}\n`)).catch(() => {});
+            }
+          }
           friendProfileUpdated = saveFriendProfileLine(line) || friendProfileUpdated;
           chunkedProfileUpdated = saveChunkedFriendProfileLine(line) || chunkedProfileUpdated;
         }
