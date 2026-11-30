@@ -154,6 +154,13 @@ async function syncBoardDisplay() {
   }
 }
 
+async function requestFriendProfileFromBoard(peerId) {
+  if (!deviceLink.device?.gatt?.connected || !deviceLink.rx) return false;
+  if (![1, 2].includes(Number(peerId))) return false;
+  await deviceLink.rx.writeValue(new TextEncoder().encode(`GET_PROFILE:${Number(peerId)}\n`));
+  return true;
+}
+
 function isBluetoothSupported() {
   return !!navigator.bluetooth && window.isSecureContext;
 }
